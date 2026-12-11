@@ -1,0 +1,115 @@
+{:paths ["src"]
+ :deps {camel-snake-kebab/camel-snake-kebab {:mvn/version "0.4.3"}
+        cheshire/cheshire {:mvn/version "6.1.0"}
+        cljs-ajax/cljs-ajax {:mvn/version "0.8.4"}
+        com.cemerick/url {:mvn/version "0.1.1"}
+        com.github.pdenno/mznp {:mvn/version "1.0.89"}
+        com.taoensso/timbre {:mvn/version "6.8.0"}
+        com.taoensso/telemere {:mvn/version "1.1.0"}
+        com.taoensso/telemere-slf4j {:mvn/version "1.1.0"} ; Just adding it here initializes it; try (tel/check-interop).
+        org.slf4j/slf4j-api {:mvn/version "2.0.17"}
+        dk.ative/docjure {:mvn/version "1.21.0"} ; spreadsheets
+        ;; start_surrogate_expert's surrogate, discuss_with_expert, dispatch_agent) and Ollama embeddings.
+        dev.langchain4j/langchain4j {:mvn/version "1.15.1"}
+        dev.langchain4j/langchain4j-open-ai {:mvn/version "1.15.1"}
+        dev.langchain4j/langchain4j-ollama {:mvn/version "1.15.1"} ; local embedding model (nomic-embed-text)
+        generateme/fastmath {:mvn/version "2.4.0"}  ; des_run_simulation statistics
+        io.github.paintparty/bling {:mvn/version "0.8.8"}
+        funcool/promesa {:mvn/version "11.0.678"}
+        io.replikativ/datahike {:mvn/version "0.6.1594"} ; Not upgrading yet!
+        metosin/jsonista {:mvn/version "0.3.13"}
+        metosin/malli {:mvn/version "0.19.1"}            ; for configuration validation
+        mount/mount {:mvn/version "0.1.23"}
+        org.clojure/data.json {:mvn/version "2.5.1"}
+        org.apache.logging.log4j/log4j-core {:mvn/version "2.25.2"} ; Used by jetty
+        org.clj-commons/hickory {:mvn/version "0.7.7"}
+        org.clojure/clojure {:mvn/version "1.12.2"}
+        org.clojure/core.unify {:mvn/version "0.7.0"}
+        org.clojure/data.xml {:mvn/version "0.0.8"}
+        org.clojure/tools.logging {:mvn/version "1.3.0"}
+        net.clojars.wkok/openai-clojure {:mvn/version "0.23.0"}
+        org.apache.tika/tika-core {:mvn/version "3.3.1"} ; MIME detection in file_content.clj
+
+        ;; Core Java MCP SDK 2.0.0 — bundles STDIO + servlet-based Streamable HTTP transports (no WebFlux/Spring).
+        ;; Transitively pulls Jackson 3 (tools.jackson.*) for its JSON layer and keeps reactor-core for the async API.
+        io.modelcontextprotocol.sdk/mcp {:mvn/version "2.0.0"}
+        ;; Jetty 12 (ee10) hosts HttpServletStreamableServerTransportProvider, which is a jakarta.servlet HttpServlet.
+        org.eclipse.jetty/jetty-server {:mvn/version "12.0.16"}
+        org.eclipse.jetty.ee10/jetty-ee10-servlet {:mvn/version "12.0.16"}
+        ;; The expert panel's websocket (/ws). The Jetty-native API, whose listener is an interface we can reify.
+        org.eclipse.jetty.ee10.websocket/jetty-ee10-websocket-jetty-server {:mvn/version "12.0.16"}}
+
+ ;;; Development (Streamable HTTP, the default transport):
+ ;;;  1) clojure -M:dev   (starts nREPL on port 7888; or C-c M-j in emacs)
+ ;;;  2) cider-connect at port 7888 and do (start)   ; MCP server at http://localhost:8090/mcp
+ ;;;  3) Connect an MCP client (e.g. claude mcp add --transport http schedtbd http://localhost:8090/mcp)
+ ;;;
+ ;;; Claude Desktop (STDIO): bin/mcp-wrapper.sh runs  clojure -M:stdio -m sched-tbd.stdio-main
+ ;;;  That also starts nREPL on port 7888 so you can cider-connect to the running system.
+
+;; See .dir-locals.el for some defaults on CIDER C-c M-j
+ :aliases {:app ; The expert panel (ClojureScript), used by shadow-cljs.edn. See package.json and src/app.
+           {:extra-paths ["src/app"]
+            :extra-deps {thheller/shadow-cljs         {:mvn/version "3.5.3"}
+                         lilactown/helix              {:mvn/version "0.2.2"}
+                         applied-science/js-interop   {:mvn/version "0.4.2"}}}
+
+           :dev
+           {:extra-paths ["src" "test" "env/dev" "env/tools"] ; env/tools = dev_eval tool and stdio-main.
+            :jvm-opts ["-Djdk.attach.allowAttachSelf"]
+            :extra-deps {cider/cider-nrepl {:mvn/version "0.64.1"}
+                         com.lambdaisland/classpath {:mvn/version "0.6.58"}
+                         expound/expound {:mvn/version "0.9.0"} ; more readable spec messages
+                         nrepl/nrepl {:mvn/version "1.3.0"}
+                         org.clojure/java.classpath {:mvn/version "1.1.0"}
+                         org.clojure/tools.namespace {:mvn/version "1.5.0"}}
+            :main-opts ["-m" "nrepl.cmdline"
+                        "--middleware" "[cider.nrepl/cider-middleware]"
+                        "--port" "7888"]}
+
+           :stdio ; Run as a STDIO MCP server (Claude Desktop). No env/dev, so no user.clj autoload.
+           {:extra-paths ["env/tools"]  ; dev_eval + sched-tbd.stdio-main
+            :jvm-opts ["-Djdk.attach.allowAttachSelf" "-Dsched-tbd.transport=stdio"] ; forces stdio regardless of config.edn
+            :extra-deps {cider/cider-nrepl {:mvn/version "0.64.1"} ; stdio-main starts nREPL on 7888 for cider-connect.
+                         nrepl/nrepl {:mvn/version "1.3.0"}}}
+
+           ;; This is essentially the same as above but uses the main function to call mount/start and waits on a promise.
+           ;; It is what MCP clients such as Claude Desktop would do.
+           #_#_:nrepl
+           {:extra-paths ["src" "test" "env/dev"] ; "src" may be necessary here, even though it is in :paths
+            :jvm-opts ["-Djdk.attach.allowAttachSelf"]
+            :extra-deps {cider/cider-nrepl {:mvn/version "0.64.1"}
+                         com.lambdaisland/classpath {:mvn/version "0.6.58"}
+                         expound/expound {:mvn/version "0.9.0"} ; more readable spec messages
+                         nrepl/nrepl {:mvn/version "1.3.0"}
+                         org.clojure/java.classpath {:mvn/version "1.1.0"}
+                         org.clojure/tools.namespace {:mvn/version "1.5.0"}}
+            :main-opts ["-m" "nrepl.cmdline"
+                        "--middleware" "[cider.nrepl/cider-middleware]" ; https://docs.cider.mx/cider/basics/middleware_setup.html#using-tools-deps
+                        "--port" "7888"]}
+
+           :test
+           {:extra-paths ["test" "env/test"]
+            :main-opts ["-m" "kaocha.runner"]
+            :extra-deps {lambdaisland/kaocha {:mvn/version "1.91.1392"}
+                         ;; Since I'm running from the command line, bin/koacha, need to repeat these.
+                         com.lambdaisland/classpath {:mvn/version "0.6.58"}
+                         org.clojure/tools.namespace {:mvn/version "1.5.0"}}}
+
+           :build
+           {:deps {io.github.clojure/tools.build {:mvn/version "0.10.10"}}
+            :ns-default build}}}
+
+;;; clj -X:search/outdated
+;;;
+;;;   |    :file |                               :name | :current |  :latest |
+;;;   |----------+-------------------------------------+----------+----------|
+;;;   | deps.edn |                   cheshire/cheshire |    6.0.0 |    6.1.0 |
+;;;   |          |                   cider/cider-nrepl |   0.56.0 |   0.64.1 |
+;;;   |          |                   cider/cider-nrepl |   0.56.0 |   0.64.1 |
+;;;   |          |     io.modelcontextprotocol.sdk/mcp |   0.12.1 |   0.13.1 |
+;;;   |          |              io.replikativ/datahike | 0.6.1594 | 0.6.1607 | ; Not now
+;;;   |          |                         nrepl/nrepl |    1.3.1 |    1.4.0 | ; Not now
+;;;   |          |                         nrepl/nrepl |    1.3.1 |    1.4.0 | ; Not now
+;;;   |          | org.apache.logging.log4j/log4j-core |   2.25.1 |   2.25.2 |
+;;;   |          |                 org.slf4j/slf4j-api |   2.0.16 |   2.0.17 |

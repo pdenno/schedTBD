@@ -1,0 +1,109 @@
+# schedTBD: MCP engine + OpenClaw agent gateway.
+# The expert panel that schedTBD serves at :8090/panel/ is where the user works: the interview, The Concierge,
+# and Your Design Partner (the orchestrator in OpenClaw, reached through schedTBD). OpenClaw's own Control UI
+# (port 18789) is an operator console onto the same orchestrator.
+# Secrets and tokens come from docker/.env -- copy .env.example to .env first.
+#   cd docker && cp .env.example .env && $EDITOR .env && docker compose up -d --build
+name: sched-tbd
+
+services:
+  # 1. schedTBD engine: MCP Streamable HTTP on :8090/mcp.
+  sched-tbd:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: podenno/sched-tbd:0.1.0
+    container_name: sched-tbd-server
+    restart: unless-stopped
+    environment:
+      - SCHEDTBD_DB=/data/sched-tbd
+      - SCHEDTBD_MCP_HOST=0.0.0.0
+      # The panel reaches the orchestrator through schedTBD, so the gateway token stays out of the browser.
+      # It is operator-grade: anything that can reach the panel can drive the agent.
+      - OPENCLAW_URL=http://openclaw:18789
+      # Embeddings for relevant_q_and_a and the agents' search (sched-tbd.embeddings).
+      - OLLAMA_URL=http://ollama:11434
+      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in docker/.env}
+      # Models are configured by role, not vendor (see src/sched_tbd/llm.clj). Only *_KEY is secret.
+      - SCHEDTBD_REASON_MODEL=${SCHEDTBD_REASON_MODEL:?set SCHEDTBD_REASON_MODEL in docker/.env}
+      - SCHEDTBD_REASON_BASE_URL=${SCHEDTBD_REASON_BASE_URL:-}
+      - SCHEDTBD_REASON_KEY=${SCHEDTBD_REASON_KEY:-}
+      - SCHEDTBD_MINI_MODEL=${SCHEDTBD_MINI_MODEL:-}
+      - SCHEDTBD_MINI_BASE_URL=${SCHEDTBD_MINI_BASE_URL:-}
+      - SCHEDTBD_MINI_KEY=${SCHEDTBD_MINI_KEY:-}
+    depends_on:
+      # Started, not healthy: the first run pulls ~270MB. Meanwhile search falls back to word overlap.
+      ollama:
+        condition: service_started
+    volumes:
+      - sched-tbd-db:/data/sched-tbd
+      - sched-tbd-logs:/app/logs
+    ports:
+      # Loopback only: /mcp and /panel/ are unauthenticated. The panel is at http://localhost:8090/panel/.
+      # SCHEDTBD_HOST_PORT lets the stack coexist with a development server already on 8090.
+      - "127.0.0.1:${SCHEDTBD_HOST_PORT:-8090}:8090"
+    healthcheck:
+      # Checks that the HTTP stack answers, not merely that something holds the port.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8090/panel/api/keys"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+    networks:
+      - sched-tbd-net
+
+  # 2. OpenClaw: agent runtime, MCP client, and the Control UI the user talks to.
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:latest
+    container_name: sched-tbd-openclaw
+    restart: unless-stopped
+    depends_on:
+      sched-tbd:
+        condition: service_healthy
+    environment:
+      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in docker/.env}
+      - OPENCLAW_GATEWAY_PORT=18789
+      # openclaw.json substitutes these into its provider definition.
+      - SCHEDTBD_REASON_MODEL=${SCHEDTBD_REASON_MODEL:-}
+      - SCHEDTBD_REASON_BASE_URL=${SCHEDTBD_REASON_BASE_URL:-}
+      - SCHEDTBD_REASON_KEY=${SCHEDTBD_REASON_KEY:-}
+    volumes:
+      # OpenClaw's state belongs in a volume it owns: the image runs as uid 1000, so a bind-mounted
+      # host directory fails with EACCES on first write.
+      - openclaw-state:/home/node/.openclaw
+      # The config itself stays in the repo, mounted read-only over the volume.
+      - ./openclaw-config/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+    ports:
+      # The Control UI: this is what the user opens.
+      - "127.0.0.1:${OPENCLAW_HOST_PORT:-18789}:18789"
+    networks:
+      - sched-tbd-net
+
+  # 3. Ollama: the local embedding model (nomic-embed-text:v1.5) behind semantic search.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: sched-tbd-ollama
+    restart: unless-stopped
+    # Pull on first start; a no-op afterwards, since the model lives in the volume.
+    entrypoint: ["/bin/sh", "-c", "ollama serve & until ollama ls >/dev/null 2>&1; do sleep 1; done; ollama pull nomic-embed-text:v1.5; wait"]
+    volumes:
+      - ollama-models:/root/.ollama
+    # No published port: only sched-tbd talks to it, over the internal network.
+    healthcheck:
+      test: ["CMD-SHELL", "ollama ls | grep -q nomic-embed-text"]
+      interval: 10s
+      timeout: 5s
+      retries: 90
+      start_period: 30s
+    networks:
+      - sched-tbd-net
+
+networks:
+  sched-tbd-net:
+    driver: bridge
+
+volumes:
+  sched-tbd-db:
+  sched-tbd-logs:
+  openclaw-state:
+  ollama-models:

@@ -1,0 +1,56 @@
+{
+  "gateway": {
+    "mode": "local",
+    "port": 18789,
+    "bind": "lan",
+    "auth": {
+      "mode": "token"
+    },
+    "http": {
+      "endpoints": {
+        "chatCompletions": {
+          "enabled": true
+        }
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "schedtbd": {
+        "enabled": true,
+        "url": "http://sched-tbd:8090/mcp",
+        "transport": "streamable-http",
+        "connectionTimeoutMs": 15000,
+        "requestTimeoutMs": 900000
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "schedtbd/${SCHEDTBD_REASON_MODEL}"
+      },
+      "skipBootstrap": true,
+      "toolProgressDetail": "explain"
+    }
+  },
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "schedtbd": {
+        "api": "openai-completions",
+        "baseUrl": "${SCHEDTBD_REASON_BASE_URL}",
+        "apiKey": "${SCHEDTBD_REASON_KEY}",
+        "models": [
+          {
+            "id": "${SCHEDTBD_REASON_MODEL}",
+            "name": "${SCHEDTBD_REASON_MODEL}",
+            "input": [
+              "text"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
